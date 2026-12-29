@@ -15,6 +15,7 @@
       "steps": [
         {
           "kind": "CombinedService",
+          "updateMode": "create",
           "spec": {
             "name": "corec-demo",
             "billing": { "deploymentPlan": "${args.deploymentPlan}" },
