@@ -114,13 +114,17 @@ curl -fsS "$BASE/relay/tags/snapshot"
 DEMO_URL="$BASE" go test -v -count=1 -run '^TestPipeline$' .
 ```
 
-测试等待初始就绪，核对 83/86 点库存、XML 静态值及实际 JSON 形状、非 UTF-8 bytes 和精确整数；对比两站 WebSocket 同值/同时间戳样本，验证 MQTT 原温度与 HTTP 转换副本、过滤隔离、传输计数增长和 `high-temp` 的触发/解除。CI 额外读取设备的真实 Modbus 寄存器与 OPC UA DataType/Variant，并暂停、恢复 OPC UA 设备验证就绪探针。
+测试等待初始就绪，核对 83/86 点库存、XML 静态值及实际 JSON 形状、非 UTF-8 bytes 和精确整数；对比两站 WebSocket 同值/同时间戳样本，验证 MQTT 原温度与 HTTP 转换副本、过滤隔离、传输计数增长和 `high-temp` 的触发/解除。还会验证真实驱动/传输详情、暂停状态、Prometheus 指标、两类失败队列、写入历史、诊断证据、配置摘要、备份列表及脱敏 YAML 的 GET/跨域预检。CI 额外读取设备的真实 Modbus 寄存器与 OPC UA DataType/Variant，并暂停、恢复 OPC UA 设备验证就绪探针。
 
 ### Dashboard 手动联调
 
 分别添加 `Factory Edge`（`$BASE/edge`）和 `Cloud Gateway`（`$BASE/relay`），地址中的 `$BASE` 换成实际服务地址，连接方式选 **直连**。当前 Dashboard 普通实例表单要求填写密钥，联调时只填公开占位文字 `demo-readonly`。**不要填任何真实密钥**。网关不依赖占位文字身份验证，也不会把浏览器的认证字段转发给 CoreC。
 
-打开实时测点，按 `plant` / `inspection` / `radio` / `derived` 或业务分组筛选；切到 Relay 查看 HTTP-only `temperature_f` 和告警事件。普通实例页面仍有管理入口，但网关不提供管理能力。手动添加只保存在当前浏览器的个人实例列表，测试建议用独立浏览器配置或隐私窗口。
+打开实时测点，按 `plant` / `inspection` / `radio` / `derived` 或业务分组筛选；切到 Relay 查看 HTTP-only `temperature_f` 和告警事件。实际驱动详情、北向传输详情、诊断、拓扑和配置中心可读取当前后端数据；传输连接参数及 YAML 也可查看，凭据显示为 `REDACTED`。手动添加只保存在当前浏览器的个人实例列表，测试建议用独立浏览器配置或隐私窗口。
+
+**查看不等于操作授权。** 网关不会执行写入、暂停、规则开关、告警确认、验证、保存、恢复或测试发送。本项目不修改 Dashboard；原界面的管理按钮仍可能显示，点击操作会被网关明确拒绝，不会静默等待或假装成功。`radio`、`derived` 和 Relay 转发点是数据来源，并非该站注册的物理驱动；其测点值可浏览，但若通过现有前端的“驱动详情”链接进入，会得到真实的“本机未注册该驱动”结果。网关不会为消除提示伪造“已连接驱动”状态。
+
+配置读取来自正在运行的 CoreC，不使用静态示例冒充。`/configs/raw` 和 Dashboard 所用的 `?source=1` 均返回同一份**脱敏有效配置视图**，不提供原文编辑版本、ETag 或修改能力。与 CoreC 自身 raw API 一样，外部点表仍保留 `tags-file` 引用；完整点表见 [`configs/modbus-tags.yaml`](configs/modbus-tags.yaml) 和 [`configs/inspection.yaml`](configs/inspection.yaml)。备份列表读取真实后端，存在备份时读取所选备份并独立脱敏，不拿当前配置替代历史文件。
 
 本仓库仅部署后端，不改写 Dashboard 或 GitHub Pages。访客免填写、开页即见的集成应由 Dashboard 的 Pages 发布流程单独注入公开基地址；不能把 CoreC 密钥、用户实例或默认演示数据写进普通发行包。
 
@@ -147,8 +151,12 @@ CI 按 **0.1 CPU / 256 MiB、无 swap** 运行最终镜像并记录资源峰值�
 CoreC-Demo/
 ├── main.go                  # 入口：监管 7 个子进程，异常退出使整栈重启
 ├── gateway.go               # 唯一公共边界：只读 HTTP/WS、限流、就绪
-├── gateway_test.go          # 网关与就绪正反例
+├── configuration.go         # 实际配置/历史备份的结构化脱敏
+├── readonly.go              # 严格读取路由、查询、真实状态的只读投影
+├── read_response.go         # Prometheus 文本与真实 404/503 语义
+├── *_test.go                # 路由、脱敏、非空队列/历史、类型与就绪回归
 ├── pipeline_test.go         # 配置库存/类型校验和真实端到端验收
+├── read_pipeline_test.go    # 在同一限额容器内验证其他页面的读取契约
 ├── configs/
 │   ├── edge.yaml            # 南向连接、JSONPath、派生指标、路由
 │   ├── relay.yaml           # MQTT/HTTP 接收、汇聚计算、告警
@@ -168,7 +176,10 @@ CoreC-Demo/
 
 **仅用于公开模拟数据。** Origin 校验不是访问授权。不要桥接生产 Broker、挂载真实配置或接入真实设备。每次启动分别生成两站内部密钥，不启用 MQTT 命令订阅。外部仅开放以下相对于 `/edge` 或 `/relay` 的接口：
 
-- GET：`/`、`/version`、`/healthz/live`、`/healthz/ready`、`/stats`、`/drivers`、`/transports`、`/rules`、`/tags/snapshot`、`/alerts`。驱动投影为不可写；告警历史只保留最近 20 条；`/write/failed` 仅在确认队列为空时返回空队列，不返回指令。
-- WebSocket：`/tags/stream`、`/alerts/stream`、`/traffic`、`/memory`。兼容 Dashboard 的 `/logs` 只发送网关生成的提示，不暴露 CoreC 日志。WS 必须来自配置 Origin，支持 `corec.v1`。
-- 测点快照/流支持空过滤，或 `driver=plc|filtered|plant|inspection|radio|derived` 中的一个值；不接受任意驱动、重复参数或其他查询参数。
-- 拒绝写入、告警确认、配置、测试、诊断和其他未列出的请求。监控请求全局限流，连接数及会话时间有上限。`PORT` 默认 `8080`，自定义时必须同步修改平台端口与探针。
+- GET：`/`、`/version`、`/healthz/live`、`/healthz/ready`、`/stats`、`/drivers`、`/drivers/paused`、`/transports`、`/rules`、`/tags/snapshot`、`/tags/catalog`、`/alerts`、`/metrics`。实际物理驱动 `plc/filtered/plant/inspection` 可读详情及点表，六个固定传输可读详情。驱动列表、详情和统计中的写能力统一投影为不可写；不伪造状态、计数或不存在的驱动。
+- 配置：`/configs`、`/configs/raw`（兼容严格单个 `source=1`）、`/configs/projection`、`/configs/audit`、`/configs/backups`，以及合法数值文件名对应的 `/configs/backups/{name}`。凭据、HTTP 请求头值和审计隐私字段结构化脱敏；不转发原始编辑/恢复凭证。解析、上游故障或超限返回真实失败，不退回原文。
+- 写入只读记录：`/write/failed` 支持单个 `source=engine|ingress`，`/write/history` 支持受限目标/时间/数量筛选。保留真实行数、时间、状态、重试等信息，指令值与客户端地址脱敏；非空队列不会被伪装为空或当作 CoreC 不可用。
+- 诊断：`/diagnostics/snapshot` 只提供 CoreC 已有的安全证据包，支持受限来源、时间、证据类型及数量查询；`/metrics` 是真实 Prometheus 文本，不是伪造 JSON。真正的资源不存在返回 404，CoreC 的就绪降级保留安全的组件状态与 503。
+- WebSocket：`/tags/stream`、`/alerts/stream`、`/traffic`、`/memory`。兼容 Dashboard 的 `/logs` 只发送网关生成的提示，不暴露 CoreC 日志；这不证明内部日志为空或没有错误。WS 必须来自配置 Origin，支持 `corec.v1`。
+- 测点快照/流支持空过滤，或 `driver=plc|filtered|plant|inspection|radio|derived` 中的一个值。其他读取接口按自身白名单校验查询、字段长度及数量，不接受重复、未知或任意 URL 参数。
+- 所有 POST/PUT/PATCH/DELETE 均拒绝，覆盖写入、控制、配置应用/验证/持久化、备份创建/恢复、规则预览、连接/发送测试等。也不开放 pprof、任意文件和通用代理。监控请求全局限流，连接数及会话时间有上限。`PORT` 默认 `8080`，自定义时必须同步修改平台端口与探针。

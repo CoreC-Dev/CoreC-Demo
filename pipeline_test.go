@@ -97,8 +97,8 @@ func pipelineValue(kind string, raw json.RawMessage) (string, error) {
 
 type pipelineReference struct{ kind, value string }
 
-// Read the two deliberately inline YAML point tables without adding a YAML
-// dependency. Fail if their syntax changes instead of silently undercounting.
+// Read the two deliberately inline point tables with a narrow syntax check.
+// Fail if their syntax changes instead of silently undercounting.
 // XML is the oracle for every static OPC UA value; native --populate nodes are
 // additional points, so the inspection snapshot/stream count is never fixed.
 func pipelineFixtures(t *testing.T) (map[string]map[string]string, map[string]pipelineReference) {
@@ -482,6 +482,7 @@ func TestPipeline(t *testing.T) {
 	}
 	stopStartup()
 	t.Logf("complete snapshots: edge=%d relay=%d; XML static=%d, all 13 value shapes", len(edgeWant), len(relayWant), len(refs))
+	pipelineReadPages(t, ctx, client, base, origin)
 	type transport struct {
 		Name, Type          string
 		Received, Published uint64
@@ -494,6 +495,29 @@ func TestPipeline(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, tr := range body.Transports {
+				path := "/" + role + "/transports/" + tr.Name
+				r, err := http.NewRequestWithContext(ctx, http.MethodOptions, base+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Header.Set("Origin", origin)
+				r.Header.Set("Access-Control-Request-Method", "GET")
+				r.Header.Set("Access-Control-Request-Headers", "authorization")
+				res, err := client.Do(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != http.StatusNoContent || res.Header.Get("Access-Control-Allow-Origin") != origin || res.Header.Get("Access-Control-Allow-Methods") != "GET" || !strings.Contains(res.Header.Get("Access-Control-Allow-Headers"), "Authorization") {
+					t.Fatalf("transport detail preflight %s: status %d / headers %v", path, res.StatusCode, res.Header)
+				}
+				var detail transport
+				if err := get(ctx, path, &detail); err != nil {
+					t.Fatalf("transport detail %s: %v", path, err)
+				}
+				if detail.Name != tr.Name || detail.Type != tr.Type {
+					t.Fatalf("transport detail %s: incorrect identity/type", path)
+				}
 				result[role+"/"+tr.Name] = tr
 			}
 		}

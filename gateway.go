@@ -26,11 +26,12 @@ type station struct {
 }
 
 type gateway struct {
-	origin   string
-	stations map[string]station
-	requests *rate.Limiter
-	streams  chan struct{}
-	ready    atomic.Bool
+	origin     string
+	stations   map[string]station
+	requests   *rate.Limiter
+	streams    chan struct{}
+	redactions []string // Extra secrets discovered in a configuration document.
+	ready      atomic.Bool
 }
 
 func newGateway(origin string) *gateway {
@@ -51,7 +52,14 @@ var localClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func (s station) get(ctx context.Context, path, accept string) ([]byte, error) {
+type stationHTTPError struct {
+	status int
+	body   []byte
+}
+
+func (e *stationHTTPError) Error() string { return "station read failed" }
+
+func (s station) read(ctx context.Context, path, accept string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+path, nil)
 	if err != nil {
 		return nil, err
@@ -67,34 +75,25 @@ func (s station) get(ctx context.Context, path, accept string) ([]byte, error) {
 	defer res.Body.Close()
 	const limit = 512 << 10
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || res.StatusCode != http.StatusOK || len(data) > limit || !json.Valid(data) {
+	if err != nil || len(data) > limit {
 		return nil, errors.New("station unavailable")
 	}
-	// Report the demo's capabilities, not the writable Modbus protocol's.
+	if res.StatusCode != http.StatusOK {
+		return nil, &stationHTTPError{status: res.StatusCode, body: data}
+	}
+	return data, nil
+}
+
+func (s station) get(ctx context.Context, path, accept string) ([]byte, error) {
+	data, err := s.read(ctx, path, accept)
+	if err != nil {
+		return nil, err
+	}
+	if !json.Valid(data) {
+		return nil, errors.New("station unavailable")
+	}
 	// Don't send hundreds of old alarm transitions on each dashboard poll.
 	switch path {
-	case "/write/failed":
-		// Report an empty queue only when verified. Never return commands.
-		var queue struct {
-			Count *int `json:"count"`
-		}
-		if json.Unmarshal(data, &queue) != nil || queue.Count == nil || *queue.Count != 0 {
-			return nil, errors.New("queue unavailable")
-		}
-		return []byte(`{"count":0,"failed_writes":[]}`), nil
-	case "/drivers":
-		var result struct {
-			Drivers []map[string]json.RawMessage `json:"drivers"`
-		}
-		if err := json.Unmarshal(data, &result); err != nil {
-			return nil, err
-		}
-		for _, driver := range result.Drivers {
-			driver["can_write"] = json.RawMessage(`false`)
-			driver["write_route"] = json.RawMessage(`"none"`)
-			delete(driver, "write_revision")
-		}
-		return json.Marshal(result)
 	case "/alerts":
 		var result struct {
 			Alerts  json.RawMessage   `json:"alerts"`
@@ -189,7 +188,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "read-only demo", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.ContentLength != 0 || r.URL.RawPath != "" || len(r.URL.RawQuery) > 128 {
+	if r.ContentLength != 0 || r.URL.RawPath != "" || len(r.URL.RawQuery) > 2048 {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
@@ -234,23 +233,43 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "demo busy", http.StatusTooManyRequests)
 		return
 	}
-	if r.URL.RawQuery != "" {
+	configRaw := path == "/configs/raw"
+	if r.URL.RawQuery != "" && !configRaw {
 		path += "?" + r.URL.RawQuery
 	}
 	if stream {
 		g.stream(w, r, s, path)
 		return
 	}
-	data, err := s.get(r.Context(), path, r.Header.Get("Accept"))
-	if err != nil {
-		if path == "/healthz/ready" {
-			jsonReply(w, 503, `{"status":"not_ready","reason":"station unavailable"}`)
-			return
+	var data []byte
+	var err error
+	contentType := "application/json"
+	switch {
+	case configRaw:
+		data, err = g.publicConfig(r.Context(), s)
+		contentType = "application/yaml; charset=utf-8"
+	case strings.HasPrefix(path, "/configs/backups/"):
+		data, err = s.read(r.Context(), path, "")
+		if err == nil {
+			data, err = g.publicYAML(data, "")
 		}
-		jsonReply(w, 503, `{"status":"unavailable"}`)
+		contentType = "application/yaml; charset=utf-8"
+	case path == "/metrics":
+		data, err = g.publicMetrics(r.Context(), s)
+		contentType = "text/plain; version=0.0.4; charset=utf-8"
+	default:
+		data, err = s.get(r.Context(), path, r.Header.Get("Accept"))
+		if err == nil {
+			data, err = g.projectReadJSON(path, data)
+		}
+	}
+	if err != nil {
+		g.readError(w, path, err)
 		return
 	}
-	jsonReply(w, 200, string(data))
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(http.StatusOK)
+	w.Write(data)
 }
 
 func jsonReply(w http.ResponseWriter, status int, data string) {
@@ -263,7 +282,14 @@ func jsonReply(w http.ResponseWriter, status int, data string) {
 // route accepts only parameters used by the monitor, never an arbitrary URL.
 func publicRoute(path, raw string) (stream, allowed bool) {
 	switch path {
-	case "/", "/version", "/healthz/live", "/healthz/ready", "/stats", "/drivers", "/transports", "/rules", "/alerts", "/write/failed":
+	case "/configs/raw":
+		// Dashboard requests source=1, but this read-only demo always returns
+		// the same redacted active view, without editor revisions/capabilities.
+		return false, raw == "" || raw == "source=1"
+	case "/", "/version", "/healthz/live", "/healthz/ready", "/stats", "/drivers", "/transports", "/rules", "/alerts", "/configs", "/configs/backups":
+		return false, raw == ""
+	case "/transports/radio-temperature", "/transports/radio-humidity", "/transports/mqtt-edge", "/transports/http-mes", "/transports/mqtt-relay", "/transports/http-receiver":
+		// Status only; never widen this to transport tests or mutations.
 		return false, raw == ""
 	case "/tags/snapshot", "/tags/stream":
 		if raw == "" {
@@ -305,7 +331,7 @@ func publicRoute(path, raw string) (stream, allowed bool) {
 		}
 		return true, true
 	default:
-		return false, false
+		return false, extraReadRoute(path, raw)
 	}
 }
 

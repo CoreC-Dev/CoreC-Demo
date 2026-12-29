@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,10 +41,10 @@ func TestReadOnly(t *testing.T) {
 		{"GET", "/edge/stats", "https://other.example.org", 403},
 		{"GET", "/relay/alerts/stream", "", 403},
 		{"GET", "/edge/tags/stream", defaultOrigin, 400},
-		{"GET", "/edge/configs/raw", defaultOrigin, 404},
+		{"GET", "/edge/configs/secrets", defaultOrigin, 404},
 		{"GET", "/edge/logs", defaultOrigin, 400},
-		{"GET", "/edge/write/history", defaultOrigin, 404},
-		{"GET", "/relay/metrics", defaultOrigin, 404},
+		{"GET", "/edge/write/replay", defaultOrigin, 404},
+		{"GET", "/relay/debug/pprof/heap", defaultOrigin, 404},
 		{"GET", "/other/stats", defaultOrigin, 404},
 		{"GET", "/edge/tags/snapshot?driver=other", defaultOrigin, 404},
 		{"GET", "/relay/memory?interval=1ms", defaultOrigin, 404},
@@ -52,7 +55,7 @@ func TestReadOnly(t *testing.T) {
 		{"DELETE", "/edge/drivers/plc", defaultOrigin, 405},
 		{"PATCH", "/relay/rules/disable", defaultOrigin, 405},
 		{"OPTIONS", "/edge/stats", defaultOrigin, 204},
-		{"OPTIONS", "/relay/configs", defaultOrigin, 404},
+		{"OPTIONS", "/relay/configs", defaultOrigin, 204},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, nil)
 		if tc.origin != "" {
@@ -147,6 +150,193 @@ func TestDriverQueries(t *testing.T) {
 					t.Errorf("/%s%s?%s: status %d", role, path, raw, w.Code)
 				}
 			}
+		}
+	}
+}
+
+func transportDetailTestPaths() []string {
+	return []string{
+		"/transports/radio-temperature", "/transports/radio-humidity",
+		"/transports/mqtt-edge", "/transports/http-mes",
+		"/transports/mqtt-relay", "/transports/http-receiver",
+	}
+}
+
+func newTransportDetailTestGateway(t *testing.T, handler http.HandlerFunc) *gateway {
+	t.Helper()
+	backend := httptest.NewServer(handler)
+	t.Cleanup(backend.Close)
+	g := newGateway("https://dashboard.example.org")
+	for _, role := range []string{"edge", "relay"} {
+		g.stations[role] = station{base: backend.URL, secret: "transport-test-" + role}
+	}
+	return g
+}
+
+func TestTransportDetailsRuntimeStatus(t *testing.T) {
+	for _, role := range []string{"edge", "relay"} {
+		for _, path := range transportDetailTestPaths() {
+			t.Run(role+path, func(t *testing.T) {
+				var calls atomic.Int32
+				status := func(revision int32) string {
+					return fmt.Sprintf("{\n \"name\":%q,\"type\":\"synthetic\",\"state\":%d,\"published\":%d,\"failed\":1,\"received\":%d,\"last_publish\":\"2026-01-01T00:00:00Z\",\"queue_size\":2,\"dropped_commands\":3,\"runtime_extension\":{\"revision\":%d}}\n",
+						strings.TrimPrefix(path, "/transports/"), revision, 10*revision, 2*revision, revision)
+				}
+				browserHeaders := []string{"Cookie", "Proxy-Authorization", "X-API-Key", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host"}
+				g := newTransportDetailTestGateway(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet || r.URL.RequestURI() != path || r.ContentLength != 0 {
+						t.Errorf("unexpected upstream request: %s %s, length %d", r.Method, r.URL, r.ContentLength)
+					}
+					if auth := r.Header.Values("Authorization"); len(auth) != 1 || auth[0] != "Bearer transport-test-"+role {
+						t.Error("upstream did not receive only the selected station's Bearer")
+					}
+					for _, header := range append([]string{"Origin"}, browserHeaders...) {
+						if len(r.Header.Values(header)) != 0 {
+							t.Errorf("browser header reached upstream: %s", header)
+						}
+					}
+					w.Header().Set("Set-Cookie", "upstream=synthetic")
+					io.WriteString(w, status(calls.Add(1)))
+				})
+				// Two changing responses catch stale/list/config substitutes. Compare
+				// all JSON values and unknown runtime fields; safe re-encoding may
+				// normalize whitespace and object key order.
+				for revision := int32(1); revision <= 2; revision++ {
+					r := httptest.NewRequest(http.MethodGet, "/"+role+path, nil)
+					r.Header.Set("Origin", g.origin)
+					r.Header.Add("Authorization", "Bearer synthetic-browser")
+					r.Header.Add("Authorization", "Basic synthetic-browser")
+					for _, header := range browserHeaders {
+						r.Header.Set(header, "browser=synthetic")
+					}
+					w := httptest.NewRecorder()
+					g.ServeHTTP(w, r)
+					var actual, expected any
+					decodeErr := json.Unmarshal(w.Body.Bytes(), &actual)
+					json.Unmarshal([]byte(status(revision)), &expected)
+					if w.Code != http.StatusOK || decodeErr != nil || !reflect.DeepEqual(actual, expected) {
+						t.Fatalf("revision %d: status %d, body %q; want 200 and equivalent %q", revision, w.Code, w.Body.String(), status(revision))
+					}
+					if w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Access-Control-Allow-Origin") != g.origin || w.Header().Get("Set-Cookie") != "" {
+						t.Errorf("unexpected public response headers: %v", w.Header())
+					}
+				}
+				if got := calls.Load(); got != 2 {
+					t.Errorf("upstream requests = %d, want 2", got)
+				}
+			})
+		}
+	}
+}
+
+func TestTransportDetailsPreflight(t *testing.T) {
+	g := newTransportDetailTestGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("preflight reached upstream: %s %s", r.Method, r.URL)
+		io.WriteString(w, `{}`)
+	})
+	for _, role := range []string{"edge", "relay"} {
+		for _, path := range transportDetailTestPaths() {
+			for _, tc := range []struct {
+				name, origin, method string
+				code                 int
+			}{
+				{"allowed", g.origin, http.MethodGet, http.StatusNoContent},
+				{"foreign-origin", "https://other.example.org", http.MethodGet, http.StatusForbidden},
+				{"missing-origin", "", http.MethodGet, http.StatusForbidden},
+				{"write-method", g.origin, http.MethodPost, http.StatusForbidden},
+			} {
+				t.Run(role+path+"/"+tc.name, func(t *testing.T) {
+					r := httptest.NewRequest(http.MethodOptions, "/"+role+path, nil)
+					if tc.origin != "" {
+						r.Header.Set("Origin", tc.origin)
+					}
+					r.Header.Set("Access-Control-Request-Method", tc.method)
+					r.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
+					w := httptest.NewRecorder()
+					g.ServeHTTP(w, r)
+					wantOrigin := ""
+					if tc.origin == g.origin {
+						wantOrigin = g.origin
+					}
+					if w.Code != tc.code || w.Header().Get("Access-Control-Allow-Origin") != wantOrigin {
+						t.Errorf("status %d, ACAO %q; want %d, %q", w.Code, w.Header().Get("Access-Control-Allow-Origin"), tc.code, wantOrigin)
+					}
+					if tc.code != http.StatusNoContent {
+						if w.Header().Get("Access-Control-Allow-Methods") != "" || w.Header().Get("Access-Control-Allow-Headers") != "" {
+							t.Error("denied preflight advertised allowed methods/headers")
+						}
+						return
+					}
+					if w.Body.Len() != 0 || w.Header().Get("Access-Control-Allow-Methods") != http.MethodGet {
+						t.Error("preflight must be empty and allow only GET")
+					}
+					allowed := strings.Split(w.Header().Get("Access-Control-Allow-Headers"), ",")
+					for _, requested := range []string{"authorization", "content-type"} {
+						if !slices.ContainsFunc(allowed, func(header string) bool {
+							return strings.EqualFold(strings.TrimSpace(header), requested)
+						}) {
+							t.Errorf("ACAH %q does not allow %s", allowed, requested)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestTransportDetailsReadOnlyBoundary(t *testing.T) {
+	g := newTransportDetailTestGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("rejected request reached upstream: %s %s", r.Method, r.URL)
+		io.WriteString(w, `{}`)
+	})
+	type requestCase struct {
+		method, path, origin string
+		code                 int
+	}
+	cases := []requestCase{{http.MethodPost, "/test", "", http.StatusMethodNotAllowed}}
+	blocked := []string{"/configs/raw?url=https://example.invalid", "/test", "/transports/unknown", "/transports/", "/transports/mqtt-relay-extra", "/transports/MQTT-relay", "/transports?url=https://example.invalid"}
+	for _, path := range transportDetailTestPaths() {
+		for _, suffix := range []string{"/", "/extra", "/test", "?url=https://example.invalid", "?interval=1s", "?x="} {
+			blocked = append(blocked, path+suffix)
+		}
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+			cases = append(cases,
+				requestCase{method, path, "", http.StatusMethodNotAllowed},
+				requestCase{method, path + "/test", "", http.StatusMethodNotAllowed})
+		}
+		cases = append(cases, requestCase{http.MethodGet, path, "https://other.example.org", http.StatusForbidden})
+	}
+	for _, path := range blocked {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			cases = append(cases, requestCase{method, path, "", http.StatusNotFound})
+		}
+	}
+	for _, role := range []string{"edge", "relay"} {
+		for _, tc := range cases {
+			name := role + "/" + tc.method + tc.path
+			if tc.origin != "" {
+				name += "/foreign-origin"
+			}
+			t.Run(name, func(t *testing.T) {
+				r := httptest.NewRequest(tc.method, "/"+role+tc.path, nil)
+				origin := tc.origin
+				if origin == "" {
+					origin = g.origin
+				}
+				r.Header.Set("Origin", origin)
+				if tc.method == http.MethodOptions {
+					r.Header.Set("Access-Control-Request-Method", http.MethodGet)
+					r.Header.Set("Access-Control-Request-Headers", "authorization")
+				}
+				w := httptest.NewRecorder()
+				g.ServeHTTP(w, r)
+				if w.Code != tc.code {
+					t.Errorf("status %d, want %d", w.Code, tc.code)
+				}
+				if tc.origin != "" && w.Header().Get("Access-Control-Allow-Origin") != "" {
+					t.Error("foreign origin received ACAO")
+				}
+			})
 		}
 	}
 }
