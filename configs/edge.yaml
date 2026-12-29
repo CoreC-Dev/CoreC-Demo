@@ -1,0 +1,29 @@
+global:
+  log-level: error
+  engine:
+    workers: 1
+    stale-threshold: 6s
+  api:
+    listen: 127.0.0.1:9090
+    secret: "${COREC_API_SECRET}"
+    allowed-origins: ["${DASHBOARD_ORIGIN}"]
+    pprof-disabled: true
+
+drivers:
+  - name: plc
+    type: modbus-tcp
+    settings: {host: 127.0.0.1, port: 1502, slave-id: 1}
+    tags:
+      - {name: temperature, address: "40001", type: float32, interval: 1s, protect: read-only}
+      - {name: counter, address: "40003", type: uint16, interval: 1s, protect: read-only}
+
+transports:
+  - name: mqtt-edge
+    type: mqtt
+    settings:
+      broker: tcp://127.0.0.1:1883
+      client-id: demo-edge
+      topic-template: "edge/{{.Driver}}/{{.Tag}}"
+
+rules:
+  - {name: forward-all, match: "ALL", action: forward, target: mqtt-edge}

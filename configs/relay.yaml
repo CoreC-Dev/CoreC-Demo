@@ -1,0 +1,25 @@
+global:
+  log-level: error
+  engine:
+    workers: 1
+    stale-threshold: 6s
+    alert-active-window: 3s
+  api:
+    listen: 127.0.0.1:9091
+    secret: "${COREC_API_SECRET}"
+    allowed-origins: ["${DASHBOARD_ORIGIN}"]
+    pprof-disabled: true
+
+transports:
+  - name: mqtt-relay
+    type: mqtt
+    settings:
+      broker: tcp://127.0.0.1:1883
+      client-id: demo-relay
+      data-topic: "edge/#"
+      parser: {type: default}
+
+rules:
+  - name: high-temp
+    match: "tag == 'temperature' && value > 28"
+    action: alert
