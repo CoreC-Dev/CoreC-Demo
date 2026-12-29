@@ -2,7 +2,7 @@ global:
   log-level: error
   engine:
     workers: 1
-    stale-threshold: 6s
+    stale-threshold: 10s
     alert-active-window: 3s
   api:
     listen: 127.0.0.1:9091
@@ -10,6 +10,7 @@ global:
     allowed-origins: ["${DASHBOARD_ORIGIN}"]
     pprof-disabled: true
 
+# No physical drivers: all source measurements arrive from the edge.
 transports:
   - name: mqtt-relay
     type: mqtt
@@ -18,8 +19,22 @@ transports:
       client-id: demo-relay
       data-topic: "edge/#"
       parser: {type: default}
+  - name: http-receiver
+    type: http
+    settings:
+      webhook-addr: 127.0.0.1:18202
+      webhook-path: /measurements
+      webhook-secret: "${COREC_WEBHOOK_SECRET}"
+
+# Names differ from edge-computed points so forwarding cannot overwrite them.
+derived-tags:
+  - {name: grid_import_kw, expr: "plant.grid_power > 0 ? plant.grid_power : 0", type: float64, unit: kW, group: 汇聚_购售电, interval: 2s, stale-guard: 8s}
+  - {name: grid_export_kw, expr: "plant.grid_power < 0 ? -plant.grid_power : 0", type: float64, unit: kW, group: 汇聚_购售电, interval: 2s, stale-guard: 8s}
+  - {name: pv_share_pct, expr: "plant.grid_power > 0 ? 100 * plant.pv_power / (plant.pv_power + plant.grid_power) : 100", type: float64, unit: "%", group: 汇聚_能源指标, interval: 2s, stale-guard: 8s}
 
 rules:
-  - name: high-temp
-    match: "tag == 'temperature' && value > 28"
-    action: alert
+  - {name: high-temp, match: "driver == 'plc' && tag == 'temperature' && quality == 'good' && value > 28", action: alert}
+  - {name: cooling-water-warm, match: "driver == 'plant' && tag == 'return_temp' && quality == 'good' && value > 28", action: alert}
+  - {name: peak-demand, match: "driver == 'derived' && tag == 'grid_import_kw' && quality == 'good' && value > 80", action: alert}
+  - {name: effluent-cod, match: "driver == 'plant' && tag == 'outlet_cod' && quality == 'good' && value > 50", action: alert}
+  - {name: humid-warehouse, match: "driver == 'radio' && tag == 'humidity_pct' && quality == 'good' && value > 62", action: alert}

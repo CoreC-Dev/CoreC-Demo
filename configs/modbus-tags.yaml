@@ -1,0 +1,92 @@
+# CoreC driver integration (in edge.yaml; this file is only the tags-file LIST):
+# - name: plant
+#   type: modbus-tcp
+#   settings: {host: 127.0.0.1, port: 1503, slave-id: 1}
+#   tags-file: modbus-tags.yaml
+#
+# Runtime: Python 3.11, pip install 'pymodbus[simulator]==3.17.0'
+# From the CoreC-Demo root:
+# pymodbus.simulator --json_file devices/modbus.json --modbus_server plant --modbus_device plant --http_host 127.0.0.1 --http_port 0 --log warning
+# The stock CLI requires aiohttp and starts a loopback HTTP listener; port 0
+# requests an ephemeral port, NOT HTTP disablement. Do not publish it.
+# Actions run on READ, not on a background physical-model timer. Extra client
+# reads advance increment/toggle points. No custom actions or service code.
+#
+# 48 actual wire-backed points, 12 per business group; 42 use built-in actions.
+# All points are read-only both here and in the simulator ("write": []).
+# Holding address = 40001 + JSON addr, zero-based PDU offset = JSON addr.
+# Words and bytes are BIG ENDIAN, high word first (ABCD / ABCDEFGH).
+# Shared blocks are intentional: JSON bits cells 0..3 back coils 0,16,32,48.
+# Coil address = 1 + 16 * JSON bits addr. Holding points start at JSON addr 4
+# and never overlap those four bit cells. No additional pymodbus +1 offset.
+#
+# Real client decode types: bool, int16, uint16, int32, uint32, float32, float64.
+# Signed integers use standard two's-complement words in JSON uint16/uint32;
+# do NOT replace these sections with the CLI's incomplete int16/int32 support.
+# int64 and uint64 are deliberately left to OPC UA, not mislabeled float64.
+#
+# Suggested rules in the MAIN config, always requiring quality == 'good':
+# plant.air_pressure < 6.3 bar (random, approximately 25% of reads);
+# plant.return_temp > 28 degC (18..32, +1/read, wraps);
+# plant.outlet_cod > 50 mg/L (25..65, +1/read, wraps).
+# Set global.engine.alert-active-window: 3s to show automatic recovery.
+# Only motor_current is gated; line_running is its real alternating coil.
+# Neither point should be a health/readiness REQUIRED point. Suitable stable
+# health inputs: line_speed, air_pressure, grid_power, inlet_cod.
+# Values are independent demo signals, not a correlated plant/energy model.
+
+# 工艺产线 — coil 00001; holding JSON 4..22.
+- {name: line_running, address: "00001", type: bool, group: 工艺产线, interval: 1s, protect: read-only, trigger-group: line-detail} # Alternates on each condition read.
+- {name: line_speed, address: "40005", type: uint16, group: 工艺产线, interval: 1s, protect: read-only} # bottles/min, 180..240, increment.
+- {name: fill_temp, address: "40006", type: float32, group: 工艺产线, interval: 1s, protect: read-only} # degC, 70..78, random.
+- {name: fill_flow, address: "40008", type: float32, group: 工艺产线, interval: 1s, protect: read-only} # L/min, 28..32, random.
+- {name: motor_current, address: "40010", type: float32, group: 工艺产线, interval: 1s, protect: read-only, triggers: line_running} # A, 8..14; suppressed => uncertain, never a health prerequisite.
+- {name: line_power, address: "40012", type: uint16, group: 工艺产线, interval: 1s, protect: read-only} # kW, 35..55, random.
+- {name: total_count, address: "40013", type: uint32, group: 工艺产线, interval: 1s, protect: read-only} # bottles, 125000 initially, +1/read.
+- {name: good_count, address: "40015", type: uint32, group: 工艺产线, interval: 1s, protect: read-only} # bottles, 124500 initially, +1/read; total-good=500 under normal paired polls.
+- {name: reject_count, address: "40017", type: uint16, group: 工艺产线, interval: 2s, protect: read-only} # bottles, fixed retained count 500.
+- {name: cycle_time, address: "40018", type: uint16, group: 工艺产线, interval: 1s, protect: read-only} # ms, 250..330, random.
+- {name: recipe_id, address: "40019", type: uint16, group: 工艺产线, interval: 2s, protect: read-only} # Fixed active recipe 7, not a text surrogate.
+- {name: filled_volume, address: "40020", type: float64, group: 工艺产线, interval: 2s, protect: read-only} # L, 123456.5 initially, +1/read; four IEEE-754 registers.
+
+# 公辅 — coil 00017; holding JSON 32..48.
+- {name: compressor_running, address: "00017", type: bool, group: 公辅, interval: 2s, protect: read-only} # Fixed true, actual coil bit.
+- {name: air_pressure, address: "40033", type: float32, group: 公辅, interval: 1s, protect: read-only} # bar, 6.0..7.2, random; alarm <6.3.
+- {name: supply_temp, address: "40035", type: float32, group: 公辅, interval: 1s, protect: read-only} # degC, 12..15, random.
+- {name: return_temp, address: "40037", type: float32, group: 公辅, interval: 1s, protect: read-only} # degC, 18..32, +1/read with wrap; alarm >28.
+- {name: compressor_power, address: "40039", type: uint16, group: 公辅, interval: 1s, protect: read-only} # kW, 18..28, random.
+- {name: pump_power, address: "40040", type: uint16, group: 公辅, interval: 1s, protect: read-only} # kW, 4..8, random.
+- {name: fan_power, address: "40041", type: uint16, group: 公辅, interval: 1s, protect: read-only} # kW, 2..5, random.
+- {name: tank_level, address: "40042", type: uint16, group: 公辅, interval: 2s, protect: read-only} # percent, 45..90, increment.
+- {name: chiller_temp, address: "40043", type: int16, group: 公辅, interval: 1s, protect: read-only} # degC, -12..-3; JSON raw 65524..65533 is exact two's complement.
+- {name: steam_pressure, address: "40044", type: float32, group: 公辅, interval: 1s, protect: read-only} # MPa, 0.55..0.85, random.
+- {name: service_water_total, address: "40046", type: uint32, group: 公辅, interval: 2s, protect: read-only} # L, 320000 initially, +1/read.
+- {name: compressor_uptime, address: "40048", type: uint32, group: 公辅, interval: 2s, protect: read-only} # s since simulator start; native uptime action, not +1/poll.
+
+# 配电光储 — coil 00033; holding JSON 64..84.
+- {name: breaker_closed, address: "00033", type: bool, group: 配电光储, interval: 2s, protect: read-only} # Fixed true, actual coil bit.
+- {name: grid_power, address: "40065", type: int32, group: 配电光储, interval: 1s, protect: read-only} # kW, +50..+140 import; signed 32-bit meter channel.
+- {name: pv_power, address: "40067", type: uint16, group: 配电光储, interval: 1s, protect: read-only} # kW, 20..80, random.
+- {name: battery_power, address: "40068", type: int32, group: 配电光储, interval: 1s, protect: read-only} # W, -25000..-5000 charging; exact raw uint32 4294942296..4294962296.
+- {name: battery_soc, address: "40070", type: uint16, group: 配电光储, interval: 2s, protect: read-only} # percent, 20..90, increment.
+- {name: grid_voltage, address: "40071", type: float32, group: 配电光储, interval: 1s, protect: read-only} # V, phase-to-neutral 225..235, random.
+- {name: grid_current, address: "40073", type: float32, group: 配电光储, interval: 1s, protect: read-only} # A, 80..200, random.
+- {name: grid_frequency, address: "40075", type: float32, group: 配电光储, interval: 1s, protect: read-only} # Hz, 49.9..50.1, random.
+- {name: power_factor, address: "40077", type: float32, group: 配电光储, interval: 1s, protect: read-only} # Ratio, 0.92..0.99, random.
+- {name: load_power, address: "40079", type: uint16, group: 配电光储, interval: 1s, protect: read-only} # kW, 100..170, random.
+- {name: grid_energy, address: "40080", type: float64, group: 配电光储, interval: 2s, protect: read-only} # kWh, fixed retained meter snapshot 123456.789; true float64, NOT uint64.
+- {name: pv_energy, address: "40084", type: uint32, group: 配电光储, interval: 2s, protect: read-only} # Wh, 840000 initially, +1/read.
+
+# 水处理 — coil 00049; holding JSON 96..112.
+- {name: pump_running, address: "00049", type: bool, group: 水处理, interval: 2s, protect: read-only} # Fixed true, actual coil bit.
+- {name: inlet_cod, address: "40097", type: uint16, group: 水处理, interval: 1s, protect: read-only} # mg/L, 240..420, increment.
+- {name: outlet_cod, address: "40098", type: uint16, group: 水处理, interval: 1s, protect: read-only} # mg/L, 25..65, +1/read with wrap; alarm >50.
+- {name: inlet_flow, address: "40099", type: float32, group: 水处理, interval: 1s, protect: read-only} # m3/h, 18..24, random.
+- {name: reuse_flow, address: "40101", type: float32, group: 水处理, interval: 1s, protect: read-only} # m3/h, 12..17, random.
+- {name: inlet_ph, address: "40103", type: float32, group: 水处理, interval: 2s, protect: read-only} # pH, 6.8..7.6, random.
+- {name: outlet_ph, address: "40105", type: float32, group: 水处理, interval: 2s, protect: read-only} # pH, 6.9..7.4, random.
+- {name: dissolved_oxygen, address: "40107", type: float32, group: 水处理, interval: 1s, protect: read-only} # mg/L, 1.5..3.0, random.
+- {name: sludge_level, address: "40109", type: uint16, group: 水处理, interval: 2s, protect: read-only} # percent, 20..80, increment.
+- {name: water_temp, address: "40110", type: int16, group: 水处理, interval: 2s, protect: read-only} # degC, +18..+30; signed integer temperature channel.
+- {name: treated_total, address: "40111", type: uint32, group: 水处理, interval: 2s, protect: read-only} # L, 990000 initially, +1/read.
+- {name: conductivity, address: "40113", type: uint16, group: 水处理, interval: 2s, protect: read-only} # uS/cm, 500..850, random.

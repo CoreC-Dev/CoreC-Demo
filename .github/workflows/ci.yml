@@ -12,7 +12,7 @@ permissions:
 jobs:
   demo:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -27,15 +27,100 @@ jobs:
       - name: Build and run the Northflank image
         run: |
           docker build -t corec-demo:ci .
-          docker run -d --name demo --memory=256m --cpus=0.1 -p 127.0.0.1:18080:8080 corec-demo:ci
-      - name: Verify Modbus, MQTT, alerts and WebSockets
+          docker run -d --name demo --memory=256m --memory-swap=256m --cpus=0.1 -p 127.0.0.1:18080:8080 corec-demo:ci
+      - name: Verify acquisition, all point types, forwarding and alerts
         env:
           DEMO_URL: http://127.0.0.1:18080
+        run: go test -v -count=1 -run '^TestPipeline$' .
+      - name: Verify actual Modbus registers and OPC UA Variant types
         run: |
-          go test -v -count=1 -run '^TestPipeline$' .
+          docker exec -i demo python - <<'PY'
+          import asyncio, base64, ipaddress, socket, struct
+          import xml.etree.ElementTree as ET
+          from asyncua import Client, ua
+          from pymodbus.client import ModbusTcpClient
+
+          with ModbusTcpClient('127.0.0.1', port=1503) as plc:
+              result = plc.read_holding_registers(32, count=2, device_id=1)
+              assert not result.isError(), result
+              pressure = struct.unpack('>f', struct.pack('>HH', *result.registers))[0]
+              assert 6 <= pressure <= 7.2, pressure
+
+          async def check():
+              types = set()
+              async with Client('opc.tcp://127.0.0.1:14840') as client:
+                  ns = await client.get_namespace_index('urn:corec-demo:inspection')
+                  for item in ET.parse('devices/inspection.xml').getroot().findall('{*}UAVariable'):
+                      ident = item.attrib['NodeId'].split(';', 1)[1]
+                      node = client.get_node(ua.NodeId.from_string(f'ns={ns};{ident}'))
+                      data = await node.read_data_value()
+                      data.StatusCode.check()
+                      kind = int(item.attrib['DataType'].removeprefix('i='))
+                      assert await node.read_data_type() == ua.NodeId(kind), item.attrib
+                      assert data.Value.VariantType.value == kind, item.attrib
+                      value = item.find('{*}Value')[0]
+                      text, name = value.text or '', value.tag.rsplit('}', 1)[1]
+                      if name == 'String': expected = text
+                      elif name == 'ByteString': expected = base64.b64decode(text, validate=True)
+                      elif name == 'Boolean': expected = text == 'true'
+                      elif name in ('Float', 'Double'): expected = float(text)
+                      else: expected = int(text)
+                      assert data.Value.Value == expected, (ident, data.Value.Value, expected)
+                      types.add(kind)
+              assert types == {1,2,3,4,5,6,7,8,9,10,11,12,15}, types
+              print('Actual OPC UA Variant types and values verified:', sorted(types))
+          asyncio.run(check())
+
+          # No device, broker, API, or simulator administration port is public.
+          for table, family in [('/proc/net/tcp', socket.AF_INET), ('/proc/net/tcp6', socket.AF_INET6)]:
+              with open(table) as f:
+                  for line in list(f)[1:]:
+                      parts = line.split()
+                      if parts[3] != '0A': continue
+                      address, port = parts[1].split(':')
+                      if int(port, 16) == 8080: continue
+                      raw = bytes.fromhex(address)
+                      raw = b''.join(raw[i:i+4][::-1] for i in range(0, len(raw), 4))
+                      ip = socket.inet_ntop(family, raw)
+                      assert ipaddress.ip_address(ip).is_loopback, (ip, port)
+          print('Device endpoints and simulator administration are loopback-only')
+          PY
+      - name: A stopped device must become unready, then recover
+        run: |
+          docker exec demo sh -eu -c '
+            for path in /proc/[0-9]*; do
+              binary=$(readlink "$path/exe" 2>/dev/null || true)
+              case "$binary" in */python*) ;; *) continue ;; esac
+              args=$(tr "\000" " " < "$path/cmdline")
+              case "$args" in */bin/uaserver\ *)
+                echo "${path#/proc/}" > /tmp/paused-device.pid
+                kill -STOP "${path#/proc/}"
+                exit 0 ;;
+              esac
+            done
+            exit 1'
+          for _ in $(seq 1 25); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz/ready)
+            if [ "$code" = 503 ]; then break; fi
+            sleep 1
+          done
+          test "$code" = 503
+          curl -fsS http://127.0.0.1:18080/healthz/live
+          docker exec demo sh -eu -c 'read -r pid < /tmp/paused-device.pid; kill -CONT "$pid"'
+          for _ in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18080/healthz/ready; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/healthz/ready
+      - name: Resource usage and graceful shutdown
+        run: |
           docker stats --no-stream demo
+          docker exec demo sh -c 'test ! -r /sys/fs/cgroup/memory.peak || { printf "memory.peak bytes: "; read -r peak < /sys/fs/cgroup/memory.peak; echo "$peak"; }'
           docker stop -t 10 demo
           test "$(docker inspect -f '{{.State.ExitCode}}' demo)" = 0
       - name: Show container logs on failure
         if: failure()
-        run: docker logs --tail=80 demo
+        run: docker logs --tail=100 demo
+      - name: Clean up
+        if: always()
+        run: docker rm -f demo || true

@@ -1,0 +1,104 @@
+{
+  "server_list": {
+    "plant": {
+      "comm": "tcp",
+      "host": "127.0.0.1",
+      "port": 1503,
+      "device_id": 1,
+      "ignore_missing_devices": false,
+      "framer": "socket"
+    }
+  },
+  "device_list": {
+    "plant": {
+      "setup": {
+        "co size": 4,
+        "di size": 0,
+        "hr size": 128,
+        "ir size": 0,
+        "shared blocks": true,
+        "type exception": true,
+        "defaults": {
+          "value": {
+            "bits": 0,
+            "uint16": 0,
+            "uint32": 0,
+            "float32": 0.0,
+            "float64": 0.0,
+            "string": " "
+          },
+          "action": {
+            "bits": null,
+            "uint16": null,
+            "uint32": null,
+            "float32": null,
+            "float64": null,
+            "string": null
+          }
+        }
+      },
+      "invalid": [],
+      "write": [],
+      "bits": [
+        {"addr": 0, "value": 0, "action": "increment", "parameters": {"minval": 0, "maxval": 1}},
+        {"addr": 1, "value": 1},
+        {"addr": 2, "value": 1},
+        {"addr": 3, "value": 1}
+      ],
+      "uint16": [
+        {"addr": 4, "value": 210, "action": "increment", "parameters": {"minval": 180, "maxval": 240}},
+        {"addr": 11, "value": 42, "action": "random", "parameters": {"minval": 35, "maxval": 55}},
+        {"addr": 16, "value": 500},
+        {"addr": 17, "value": 280, "action": "random", "parameters": {"minval": 250, "maxval": 330}},
+        {"addr": 18, "value": 7},
+        {"addr": 38, "value": 22, "action": "random", "parameters": {"minval": 18, "maxval": 28}},
+        {"addr": 39, "value": 6, "action": "random", "parameters": {"minval": 4, "maxval": 8}},
+        {"addr": 40, "value": 3, "action": "random", "parameters": {"minval": 2, "maxval": 5}},
+        {"addr": 41, "value": 65, "action": "increment", "parameters": {"minval": 45, "maxval": 90}},
+        {"addr": 42, "value": 65528, "action": "random", "parameters": {"minval": 65524, "maxval": 65533}},
+        {"addr": 66, "value": 45, "action": "random", "parameters": {"minval": 20, "maxval": 80}},
+        {"addr": 69, "value": 65, "action": "increment", "parameters": {"minval": 20, "maxval": 90}},
+        {"addr": 78, "value": 125, "action": "random", "parameters": {"minval": 100, "maxval": 170}},
+        {"addr": 96, "value": 280, "action": "increment", "parameters": {"minval": 240, "maxval": 420}},
+        {"addr": 97, "value": 38, "action": "increment", "parameters": {"minval": 25, "maxval": 65}},
+        {"addr": 108, "value": 40, "action": "increment", "parameters": {"minval": 20, "maxval": 80}},
+        {"addr": 109, "value": 24, "action": "random", "parameters": {"minval": 18, "maxval": 30}},
+        {"addr": 112, "value": 650, "action": "random", "parameters": {"minval": 500, "maxval": 850}}
+      ],
+      "uint32": [
+        {"addr": [12, 13], "value": 125000, "action": "increment", "parameters": {"minval": 1000, "maxval": 4000000000}},
+        {"addr": [14, 15], "value": 124500, "action": "increment", "parameters": {"minval": 500, "maxval": 3999999500}},
+        {"addr": [45, 46], "value": 320000, "action": "increment", "parameters": {"minval": 0, "maxval": 4000000000}},
+        {"addr": [47, 48], "value": 0, "action": "uptime"},
+        {"addr": [64, 65], "value": 95, "action": "random", "parameters": {"minval": 50, "maxval": 140}},
+        {"addr": [67, 68], "value": 4294952296, "action": "random", "parameters": {"minval": 4294942296, "maxval": 4294962296}},
+        {"addr": [83, 84], "value": 840000, "action": "increment", "parameters": {"minval": 0, "maxval": 4000000000}},
+        {"addr": [110, 111], "value": 990000, "action": "increment", "parameters": {"minval": 0, "maxval": 4000000000}}
+      ],
+      "float32": [
+        {"addr": [5, 6], "value": 74.0, "action": "random", "parameters": {"minval": 70.0, "maxval": 78.0}},
+        {"addr": [7, 8], "value": 30.0, "action": "random", "parameters": {"minval": 28.0, "maxval": 32.0}},
+        {"addr": [9, 10], "value": 10.0, "action": "random", "parameters": {"minval": 8.0, "maxval": 14.0}},
+        {"addr": [32, 33], "value": 6.8, "action": "random", "parameters": {"minval": 6.0, "maxval": 7.2}},
+        {"addr": [34, 35], "value": 13.5, "action": "random", "parameters": {"minval": 12.0, "maxval": 15.0}},
+        {"addr": [36, 37], "value": 20.0, "action": "increment", "parameters": {"minval": 18.0, "maxval": 32.0}},
+        {"addr": [43, 44], "value": 0.7, "action": "random", "parameters": {"minval": 0.55, "maxval": 0.85}},
+        {"addr": [70, 71], "value": 230.0, "action": "random", "parameters": {"minval": 225.0, "maxval": 235.0}},
+        {"addr": [72, 73], "value": 140.0, "action": "random", "parameters": {"minval": 80.0, "maxval": 200.0}},
+        {"addr": [74, 75], "value": 50.0, "action": "random", "parameters": {"minval": 49.9, "maxval": 50.1}},
+        {"addr": [76, 77], "value": 0.97, "action": "random", "parameters": {"minval": 0.92, "maxval": 0.99}},
+        {"addr": [98, 99], "value": 21.0, "action": "random", "parameters": {"minval": 18.0, "maxval": 24.0}},
+        {"addr": [100, 101], "value": 15.0, "action": "random", "parameters": {"minval": 12.0, "maxval": 17.0}},
+        {"addr": [102, 103], "value": 7.2, "action": "random", "parameters": {"minval": 6.8, "maxval": 7.6}},
+        {"addr": [104, 105], "value": 7.1, "action": "random", "parameters": {"minval": 6.9, "maxval": 7.4}},
+        {"addr": [106, 107], "value": 2.2, "action": "random", "parameters": {"minval": 1.5, "maxval": 3.0}}
+      ],
+      "float64": [
+        {"addr": [19, 22], "value": 123456.5, "action": "increment", "parameters": {"minval": 0.0, "maxval": 999999999.0}},
+        {"addr": [79, 82], "value": 123456.789}
+      ],
+      "string": [],
+      "repeat": []
+    }
+  }
+}

@@ -1,0 +1,2 @@
+asyncua==3.0.1
+pymodbus[simulator]==3.17.0

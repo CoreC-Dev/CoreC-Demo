@@ -1,0 +1,34 @@
+# Tags for the single "inspection" OPC UA driver at opc.tcp://127.0.0.1:14840.
+# Requires asyncua 3.0.1 uaserver --xml devices/inspection.xml --populate.
+# The XML namespace imports as ns=2; the built-in example namespace is ns=3.
+# Business values are static identity, recipe, reference results or historical samples.
+# Polling refreshes collection timestamps; only the simulator sine point changes.
+- {name: inspection_station_id, address: "ns=2;s=inspection.station_id", type: string, group: 质检身份, interval: 2s, protect: read-only}
+- {name: inspection_camera_count, address: "ns=2;s=inspection.camera_count", type: uint8, group: 质检身份, interval: 2s, protect: read-only}
+- {name: inspection_calibration_valid, address: "ns=2;s=inspection.calibration_valid", type: bool, group: 质检身份, interval: 2s, protect: read-only}
+
+- {name: inspection_recipe_name, address: "ns=2;s=inspection.recipe_name", type: string, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_recipe_revision, address: "ns=2;s=inspection.recipe_revision", type: uint16, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_exposure_us, address: "ns=2;s=inspection.exposure_us", type: uint32, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_brightness_trim, address: "ns=2;s=inspection.brightness_trim", type: int8, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_focus_offset_um, address: "ns=2;s=inspection.focus_offset_um", type: int16, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_encoder_zero_offset, address: "ns=2;s=inspection.encoder_zero_offset", type: int32, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_diameter_target_mm, address: "ns=2;s=inspection.diameter_target_mm", type: float32, group: 配方标定, interval: 2s, protect: read-only}
+- {name: inspection_diameter_tolerance_mm, address: "ns=2;s=inspection.diameter_tolerance_mm", type: float64, group: 配方标定, interval: 2s, protect: read-only}
+
+- {name: inspection_reference_pass, address: "ns=2;s=inspection.reference_pass", type: bool, group: 预置质检结果, interval: 2s, protect: read-only}
+- {name: inspection_reference_defect_code, address: "ns=2;s=inspection.reference_defect_code", type: uint16, group: 预置质检结果, interval: 2s, protect: read-only}
+- {name: inspection_reference_diameter_mm, address: "ns=2;s=inspection.reference_diameter_mm", type: float32, group: 预置质检结果, interval: 2s, protect: read-only}
+- {name: inspection_reference_frame_bytes, address: "ns=2;s=inspection.reference_frame_bytes", type: bytes, group: 预置质检结果, interval: 2s, protect: read-only}
+- {name: inspection_reference_serial, address: "ns=2;s=inspection.reference_serial", type: string, group: 预置质检结果, interval: 2s, protect: read-only}
+
+# Integer samples stay within JavaScript's exact integer range.
+- {name: inspection_sample_total, address: "ns=2;s=inspection.sample_total", type: uint64, group: 累计样本, interval: 2s, protect: read-only}
+- {name: inspection_sample_rejects, address: "ns=2;s=inspection.sample_rejects", type: uint32, group: 累计样本, interval: 2s, protect: read-only}
+- {name: inspection_sample_net_count_adjustment, address: "ns=2;s=inspection.sample_net_count_adjustment", type: int64, group: 累计样本, interval: 2s, protect: read-only}
+- {name: inspection_sample_batch_sequence, address: "ns=2;s=inspection.sample_batch_sequence", type: uint64, group: 累计样本, interval: 2s, protect: read-only}
+
+# Built-in MyObject/MyVariable in http://examples.freeopcua.github.io.
+# Native Double sine wave (one update per second), not a quality measurement.
+# The numeric NodeId depends on the pinned CLI's population order.
+- {name: inspection_simulator_sine, address: "ns=3;i=3", type: float64, group: 模拟器动态量, interval: 1s, protect: read-only}

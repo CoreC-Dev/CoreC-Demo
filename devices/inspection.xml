@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"
+           xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
+  <NamespaceUris>
+    <Uri>urn:corec-demo:inspection</Uri>
+  </NamespaceUris>
+
+  <!-- Static identity, recipe, reference results and historical sample totals.
+       uaserver imports this namespace as ns=2; it does not animate these values.
+       ByteString is a binary reference frame, not UTF-8 text. -->
+  <UAObject NodeId="ns=1;s=inspection" BrowseName="1:Inspection">
+    <DisplayName>质检工作站</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">i=85</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=inspection.identity" BrowseName="1:Identity" ParentNodeId="ns=1;s=inspection">
+    <DisplayName>质检身份</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=inspection.recipe" BrowseName="1:Recipe" ParentNodeId="ns=1;s=inspection">
+    <DisplayName>配方标定</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=inspection.reference" BrowseName="1:Reference" ParentNodeId="ns=1;s=inspection">
+    <DisplayName>预置质检结果</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=inspection.samples" BrowseName="1:Samples" ParentNodeId="ns=1;s=inspection">
+    <DisplayName>累计样本</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection</Reference>
+    </References>
+  </UAObject>
+
+  <UAVariable NodeId="ns=1;s=inspection.station_id" BrowseName="1:StationId" DataType="i=12" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>工作站标识</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.identity</Reference>
+    </References>
+    <Value><uax:String>VISION-QC-01</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.camera_count" BrowseName="1:CameraCount" DataType="i=3" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>相机数量</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.identity</Reference>
+    </References>
+    <Value><uax:Byte>2</uax:Byte></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.calibration_valid" BrowseName="1:CalibrationValid" DataType="i=1" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>预置标定有效</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.identity</Reference>
+    </References>
+    <Value><uax:Boolean>true</uax:Boolean></Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;s=inspection.recipe_name" BrowseName="1:RecipeName" DataType="i=12" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>配方名称</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:String>BOTTLE-500ML-R3</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.recipe_revision" BrowseName="1:RecipeRevision" DataType="i=5" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>配方修订号</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:UInt16>3</uax:UInt16></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.exposure_us" BrowseName="1:ExposureUs" DataType="i=7" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>配方曝光时间 μs</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:UInt32>4500</uax:UInt32></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.brightness_trim" BrowseName="1:BrightnessTrim" DataType="i=2" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>配方亮度微调</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:SByte>-8</uax:SByte></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.focus_offset_um" BrowseName="1:FocusOffsetUm" DataType="i=4" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>标定焦距偏移 μm</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:Int16>-120</uax:Int16></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.encoder_zero_offset" BrowseName="1:EncoderZeroOffset" DataType="i=6" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>标定编码器零点偏移</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:Int32>-125000</uax:Int32></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.diameter_target_mm" BrowseName="1:DiameterTargetMm" DataType="i=10" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>配方目标口径 mm</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:Float>28.25</uax:Float></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.diameter_tolerance_mm" BrowseName="1:DiameterToleranceMm" DataType="i=11" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>配方口径容差 mm</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.recipe</Reference>
+    </References>
+    <Value><uax:Double>0.15</uax:Double></Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;s=inspection.reference_pass" BrowseName="1:ReferencePass" DataType="i=1" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>预置样件合格</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.reference</Reference>
+    </References>
+    <Value><uax:Boolean>true</uax:Boolean></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.reference_defect_code" BrowseName="1:ReferenceDefectCode" DataType="i=5" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>预置缺陷码</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.reference</Reference>
+    </References>
+    <Value><uax:UInt16>0</uax:UInt16></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.reference_diameter_mm" BrowseName="1:ReferenceDiameterMm" DataType="i=10" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>预置样件口径 mm</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.reference</Reference>
+    </References>
+    <Value><uax:Float>28.21875</uax:Float></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.reference_frame_bytes" BrowseName="1:ReferenceFrameBytes" DataType="i=15" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>预置帧头二进制样本</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.reference</Reference>
+    </References>
+    <Value><uax:ByteString>AP+AAX+lWgA=</uax:ByteString></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.reference_serial" BrowseName="1:ReferenceSerial" DataType="i=12" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>预置样件编号</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.reference</Reference>
+    </References>
+    <Value><uax:String>QC-GOLDEN-00042</uax:String></Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;s=inspection.sample_total" BrowseName="1:SampleTotal" DataType="i=9" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>历史累计样本总数</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.samples</Reference>
+    </References>
+    <Value><uax:UInt64>1234567890123</uax:UInt64></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.sample_rejects" BrowseName="1:SampleRejects" DataType="i=7" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>历史累计不合格样本数</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.samples</Reference>
+    </References>
+    <Value><uax:UInt32>4312</uax:UInt32></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.sample_net_count_adjustment" BrowseName="1:SampleNetCountAdjustment" DataType="i=8" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>历史累计计数修正样本</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.samples</Reference>
+    </References>
+    <Value><uax:Int64>-123456789012</uax:Int64></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=inspection.sample_batch_sequence" BrowseName="1:SampleBatchSequence" DataType="i=9" ValueRank="-1" AccessLevel="1" UserAccessLevel="1">
+    <DisplayName>历史批次序号样本</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=inspection.samples</Reference>
+    </References>
+    <Value><uax:UInt64>7000000000042</uax:UInt64></Value>
+  </UAVariable>
+</UANodeSet>

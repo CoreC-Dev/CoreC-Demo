@@ -20,8 +20,9 @@ import (
 // Only the two local processes started by this program are upstreams. Never
 // forward a browser request, header set, body, or redirect to another server.
 type station struct {
-	base   string
-	secret string
+	base        string
+	secret      string
+	requireHTTP bool
 }
 
 type gateway struct {
@@ -36,8 +37,8 @@ func newGateway(origin string) *gateway {
 	return &gateway{
 		origin: origin,
 		stations: map[string]station{
-			"edge":  {"http://127.0.0.1:9090", rand.Text()},
-			"relay": {"http://127.0.0.1:9091", rand.Text()},
+			"edge":  {"http://127.0.0.1:9090", rand.Text(), false},
+			"relay": {"http://127.0.0.1:9091", rand.Text(), true},
 		},
 		requests: rate.NewLimiter(40, 80),
 		streams:  make(chan struct{}, 48),
@@ -135,19 +136,40 @@ func (s station) ready(ctx context.Context) bool {
 	var snap struct {
 		Complete bool `json:"complete"`
 		Points   []struct {
-			Tag     string `json:"tag"`
-			Quality *int   `json:"quality"`
-			Stale   bool   `json:"is_stale"`
+			Driver, Device, Tag, Type string
+			Quality                   *int            `json:"quality"`
+			Stale                     bool            `json:"is_stale"`
+			Timestamp                 time.Time       `json:"timestamp"`
+			Value                     json.RawMessage `json:"value"`
 		} `json:"points"`
 	}
 	if err != nil || json.Unmarshal(data, &snap) != nil || !snap.Complete {
 		return false
 	}
-	seen := make(map[string]bool)
+	seen, types := make(map[string]string), make(map[string]bool)
 	for _, p := range snap.Points {
-		seen[p.Tag] = p.Quality != nil && *p.Quality == 0 && !p.Stale
+		if p.Quality == nil || *p.Quality != 0 || p.Stale || p.Timestamp.IsZero() || time.Since(p.Timestamp) > 10*time.Second || time.Until(p.Timestamp) > 5*time.Second || len(p.Value) == 0 || string(p.Value) == "null" {
+			continue
+		}
+		seen[p.Driver+"/"+p.Device+"/"+p.Tag] = p.Type
+		types[p.Type] = true
 	}
-	return seen["counter"] && seen["temperature"]
+	for key, kind := range map[string]string{
+		"plc//counter": "uint16", "plc//temperature": "float32",
+		"plant//air_pressure": "float32", "inspection//inspection_station_id": "string",
+		"radio/warehouse-01/temperature_c": "float64", "radio/warehouse-01/humidity_pct": "float64",
+		"derived//cooling_delta_c": "float64",
+	} {
+		if seen[key] != kind {
+			return false
+		}
+	}
+	for _, kind := range []string{"bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "string", "bytes"} {
+		if !types[kind] {
+			return false
+		}
+	}
+	return !s.requireHTTP || seen["plc//temperature_f"] == "float32"
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +266,18 @@ func publicRoute(path, raw string) (stream, allowed bool) {
 	case "/", "/version", "/healthz/live", "/healthz/ready", "/stats", "/drivers", "/transports", "/rules", "/alerts", "/write/failed":
 		return false, raw == ""
 	case "/tags/snapshot", "/tags/stream":
-		return path == "/tags/stream", raw == "" || raw == "driver=plc"
+		if raw == "" {
+			return path == "/tags/stream", true
+		}
+		query, err := url.ParseQuery(raw)
+		if err != nil || len(query) != 1 || len(query["driver"]) != 1 {
+			return path == "/tags/stream", false
+		}
+		switch query.Get("driver") {
+		case "plc", "filtered", "plant", "inspection", "radio", "derived":
+			return path == "/tags/stream", true
+		}
+		return path == "/tags/stream", false
 	case "/alerts/stream", "/logs":
 		return true, raw == ""
 	case "/memory", "/traffic":

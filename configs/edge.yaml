@@ -2,28 +2,107 @@ global:
   log-level: error
   engine:
     workers: 1
-    stale-threshold: 6s
+    stale-threshold: 10s
+    alert-active-window: 3s
   api:
     listen: 127.0.0.1:9090
     secret: "${COREC_API_SECRET}"
     allowed-origins: ["${DASHBOARD_ORIGIN}"]
     pprof-disabled: true
 
+# All physical points are read from actual Modbus / OPC UA endpoints.
 drivers:
   - name: plc
     type: modbus-tcp
     settings: {host: 127.0.0.1, port: 1502, slave-id: 1}
     tags:
-      - {name: temperature, address: "40001", type: float32, interval: 1s, protect: read-only}
-      - {name: counter, address: "40003", type: uint16, interval: 1s, protect: read-only}
+      - {name: temperature, address: "40001", type: float32, group: 演示PLC, interval: 1s, protect: read-only}
+      - {name: counter, address: "40003", type: uint16, group: 演示PLC, interval: 1s, protect: read-only}
+  - name: filtered
+    type: modbus-tcp
+    settings: {host: 127.0.0.1, port: 1502, slave-id: 1}
+    tags:
+      - {name: temperature, address: "40001", type: float32, group: 死区与心跳, interval: 1s, deadband: 1.5, enforce-interval: 4s, protect: read-only}
+  - name: plant
+    type: modbus-tcp
+    settings: {host: 127.0.0.1, port: 1503, slave-id: 1}
+    tags-file: modbus-tags.yaml
+  - name: inspection
+    type: opcua
+    settings: {endpoint: "opc.tcp://127.0.0.1:14840", mode: polling}
+    tags-file: inspection.yaml
+
+# CoreC evaluates these from its measurement cache, not in a simulator.
+derived-tags:
+  - {name: temperature_margin_c, expr: "28 - plc.temperature", type: float64, unit: °C, group: 工艺指标, interval: 1s, stale-guard: 8s}
+  - {name: capacity_pct, expr: "plant.line_speed / 240 * 100", type: float64, unit: "%", group: 生产指标, interval: 2s, stale-guard: 8s}
+  - {name: yield_pct, expr: "plant.total_count > 0 ? 100 * plant.good_count / plant.total_count : 0", type: float64, unit: "%", group: 生产指标, interval: 2s, stale-guard: 8s}
+  - {name: auxiliary_kw, expr: "plant.compressor_power + plant.pump_power + plant.fan_power", type: float64, unit: kW, group: 公辅指标, interval: 2s, stale-guard: 8s}
+  - {name: cooling_delta_c, expr: "plant.return_temp - plant.supply_temp", type: float64, unit: °C, group: 公辅指标, interval: 2s, stale-guard: 8s}
+  - {name: air_margin_bar, expr: "plant.air_pressure - 6.3", type: float64, unit: bar, group: 公辅指标, interval: 2s, stale-guard: 8s}
+  - {name: cod_removal_pct, expr: "plant.inlet_cod > 0 ? 100 * (1 - plant.outlet_cod / plant.inlet_cod) : 0", type: float64, unit: "%", group: 环保指标, interval: 2s, stale-guard: 8s}
+  - {name: reuse_pct, expr: "plant.inlet_flow > 0 ? 100 * plant.reuse_flow / plant.inlet_flow : 0", type: float64, unit: "%", group: 环保指标, interval: 2s, stale-guard: 8s}
+  - {name: dew_point_c, expr: "radio.temperature_c - (100 - radio.humidity_pct) / 5", type: float64, unit: °C, group: 环境指标_露点近似, interval: 2s, stale-guard: 8s}
 
 transports:
+  # A third-party device packet, e.g. {dev_id,temp,hum,ts}; never a CoreC DataPoint.
+  - name: radio-temperature
+    type: mqtt
+    settings:
+      broker: tcp://127.0.0.1:1883
+      client-id: demo-radio-temp
+      data-topic: "lora/+/up"
+      parser:
+        type: jsonpath
+        driver: radio
+        device: warehouse-01
+        group: 无线环境传感器
+        tag: temperature_c
+        value: "{{ .payload.temp }}"
+        data-type: float64
+        timestamp: "{{ .payload.ts }}"
+        timestamp-format: unix
+  - name: radio-humidity
+    type: mqtt
+    settings:
+      broker: tcp://127.0.0.1:1883
+      client-id: demo-radio-hum
+      data-topic: "lora/+/up"
+      parser:
+        type: jsonpath
+        driver: radio
+        device: warehouse-01
+        group: 无线环境传感器
+        tag: humidity_pct
+        value: "{{ .payload.hum }}"
+        data-type: float64
+        timestamp: "{{ .payload.ts }}"
+        timestamp-format: unix
   - name: mqtt-edge
     type: mqtt
     settings:
       broker: tcp://127.0.0.1:1883
       client-id: demo-edge
       topic-template: "edge/{{.Driver}}/{{.Tag}}"
+  - name: http-mes
+    type: http
+    batch-size: 64
+    flush-interval: 1s
+    settings:
+      url: http://127.0.0.1:18202/measurements
+      headers: {X-Webhook-Secret: "${COREC_WEBHOOK_SECRET}"}
 
 rules:
-  - {name: forward-all, match: "ALL", action: forward, target: mqtt-edge}
+  # Drop controls northbound forwarding, not the local cache / monitor.
+  - {name: filtered-local-only, match: "driver == 'filtered'", action: drop, priority: 1}
+  - {name: low-air-pressure, match: "driver == 'plant' && tag == 'air_pressure' && quality == 'good' && value < 6.3", action: alert, continue: true, priority: 2}
+  # Both paths terminate at the relay for this self-contained fan-out example.
+  - {name: mirror-inspection, match: "driver == 'inspection'", action: mirror, targets: [mqtt-edge, http-mes], priority: 3}
+  - {name: forward-original, match: ALL, action: forward, target: mqtt-edge, continue: true, priority: 4}
+  # The renamed Fahrenheit copy travels ONLY over HTTP; the original uses MQTT.
+  - name: fahrenheit-http
+    match: "driver == 'plc' && tag == 'temperature' && quality == 'good'"
+    action: transform
+    target: http-mes
+    transform: {expression: "value * 1.8 + 32", tag-rename: temperature_f}
+    priority: 5

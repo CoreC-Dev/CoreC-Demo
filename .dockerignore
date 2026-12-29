@@ -4,3 +4,5 @@
 !*.go
 !configs/
 !configs/*
+!devices/
+!devices/*
